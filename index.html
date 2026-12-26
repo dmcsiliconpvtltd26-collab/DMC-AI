@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DMC_AI AMBA helper</title>
+<meta name="claude:search" content="Study helper for AMBA on-chip bus protocols: APB, AHB, AXI, AXI-Stream, ACE, CHI and more. Ask a question and get one short answer.">
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--fg:#17202a;--mut:#5c6773;--line:#d9dee4;--acc:#0b63b6}
+@media (prefers-color-scheme:dark){:root{--bg:#12161b;--card:#1b2128;--fg:#e8edf2;--mut:#9aa6b2;--line:#303944;--acc:#6db3f2}}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.55 system-ui,sans-serif}
+main{max-width:780px;margin:0 auto;padding:18px 16px 48px}
+h1{margin:0;font-size:1.5rem;color:var(--acc)}p{color:var(--mut)}
+form{display:flex;gap:8px}input{flex:1;min-width:0;font:inherit;padding:11px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg)}
+button{font:inherit;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--fg);padding:8px 14px;cursor:pointer}
+form button{background:var(--acc);border-color:var(--acc);color:var(--card)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:8px 0;white-space:pre-line}
+</style></head><body><main>
+<h1>DMC_AI</h1>
+<form id="f"><input id="q" placeholder="Example: AXI burst types" aria-label="Your question"><button>Ask</button></form>
+<div id="ans" aria-live="polite"></div>
+</main><script>
+// [protocol, title, extra keywords, answer]
+const KB=[
+["AMBA","What is AMBA?","advanced microcontroller bus architecture arm introduction","Advanced Microcontroller Bus Architecture: Arm's open standard for connecting blocks inside a chip (SoC)."],
+["AMBA","AMBA versions","history generation amba2 amba3 amba4 amba5","AMBA 1: ASB, APB\nAMBA 2: adds AHB\nAMBA 3: AXI3, AHB-Lite, APB3, ATB\nAMBA 4: AXI4, AXI4-Lite, AXI4-Stream, ACE, APB4\nAMBA 5: CHI, AHB5, AXI5, APB5"],
+["AMBA","APB vs AHB vs AXI","difference compare comparison which","APB: simple, low power, not pipelined; for peripheral registers.\nAHB: pipelined, shared address and data phases, bursts; for memory and microcontroller buses.\nAXI: five independent channels, multiple outstanding and out-of-order transactions; for high performance."],
+["APB","APB overview","peripheral what is","A simple, low-power, non-pipelined bus for peripherals such as UART, timers and GPIO. Every transfer takes at least two clock cycles. A bridge usually connects it to AHB or AXI."],
+["APB","APB signals","list pins paddr psel penable pwrite","PCLK, PRESETn, PADDR, PSELx, PENABLE, PWRITE, PWDATA, PRDATA, PREADY, PSLVERR, PPROT, PSTRB"],
+["APB","APB states","fsm state machine idle setup access phase","IDLE: PSEL=0.\nSETUP: PSEL=1, PENABLE=0, one cycle.\nACCESS: PSEL=1, PENABLE=1, held until PREADY=1. Then go to SETUP for another transfer, or IDLE."],
+["APB","APB read and write transfer","waveform timing wait pready","Address and controls are driven in SETUP and stay stable through ACCESS. A write drives PWDATA. A read samples PRDATA when PSEL, PENABLE and PREADY are high. PREADY=0 adds wait states."],
+["APB","APB error response","pslverr slave error","PSLVERR reports a failed transfer. It is valid only in the last cycle, when PSEL, PENABLE and PREADY are all high."],
+["APB","APB versions","apb2 apb3 apb4 apb5 pstrb pprot pwakeup","APB2: basic transfer.\nAPB3: adds PREADY and PSLVERR.\nAPB4: adds PPROT and PSTRB.\nAPB5: adds wake-up, user signals and interface parity."],
+["AHB","AHB overview","what is high performance bus pipeline","A high-performance pipelined bus. The address phase of one transfer overlaps the data phase of the previous one. It supports bursts and wait states."],
+["AHB","AHB-Lite and AHB5","lite ahb5 single manager master difference","AHB-Lite: single manager, so no arbitration, RETRY or SPLIT.\nAHB5: extends AHB-Lite with exclusive transfers, secure transfers and more memory types."],
+["AHB","AHB signals","list pins haddr htrans hready","HCLK, HRESETn, HADDR, HTRANS, HWRITE, HSIZE, HBURST, HPROT, HSELx, HWDATA, HRDATA, HREADY, HREADYOUT, HRESP, HMASTLOCK"],
+["AHB","AHB HTRANS types","idle busy nonseq seq transfer type","00 IDLE: no transfer.\n01 BUSY: manager pauses inside a burst.\n10 NONSEQ: single transfer or first beat of a burst.\n11 SEQ: remaining beats."],
+["AHB","AHB burst types","hburst incr wrap incr4 wrap4 length","000 SINGLE, 001 INCR (undefined length), 010 WRAP4, 011 INCR4, 100 WRAP8, 101 INCR8, 110 WRAP16, 111 INCR16.\nA burst must not cross a 1 KB boundary."],
+["AHB","AHB wait states","hready low stall extend","HREADY low extends the current data phase. The next address phase is held too."],
+["AHB","AHB responses","hresp okay error retry split two cycle","OKAY or ERROR. ERROR takes two cycles: first HRESP=1 with HREADY=0, then HRESP=1 with HREADY=1. Original AHB also had RETRY and SPLIT."],
+["AHB","AHB arbitration","hbusreq hgrant arbiter multiple master","In original AHB, managers raise HBUSREQ and an arbiter grants with HGRANT. AHB-Lite has one manager; multi-manager systems use an interconnect."],
+["AXI","AXI overview","what is features advantages outstanding","A high-performance protocol with separate read and write paths, burst transfers with only the start address, multiple outstanding transactions and out-of-order completion using IDs."],
+["AXI","AXI signals","list all pins awaddr araddr wdata rdata","Global: ACLK, ARESETn\n\nWrite address: AWID, AWADDR, AWLEN, AWSIZE, AWBURST, AWLOCK, AWCACHE, AWPROT, AWQOS, AWREGION, AWUSER, AWVALID, AWREADY\n\nWrite data: WDATA, WSTRB, WLAST, WUSER, WVALID, WREADY (AXI3 also has WID)\n\nWrite response: BID, BRESP, BUSER, BVALID, BREADY\n\nRead address: ARID, ARADDR, ARLEN, ARSIZE, ARBURST, ARLOCK, ARCACHE, ARPROT, ARQOS, ARREGION, ARUSER, ARVALID, ARREADY\n\nRead data: RID, RDATA, RRESP, RLAST, RUSER, RVALID, RREADY\n\nThis is the AXI4 list; QOS, REGION and USER are not in AXI3."],
+["AXI","AXI channels","five write address data response read","AW: write address\nW: write data\nB: write response\nAR: read address\nR: read data"],
+["AXI","AXI VALID and READY handshake","deadlock dependency rule","A transfer occurs on a rising clock edge when VALID and READY are both high. The source must not wait for READY before asserting VALID, and must keep VALID and its information stable until the handshake. The destination may wait for VALID."],
+["AXI","AXI channel dependencies","ordering bvalid wlast rvalid","BVALID only after the write address handshake and the last write data (WLAST) handshake. RVALID only after the read address handshake."],
+["AXI","AXI burst types","awburst arburst fixed incr wrap","FIXED (00): same address each beat, for FIFOs.\nINCR (01): address increments.\nWRAP (10): wraps at a boundary, for cache lines; length 2, 4, 8 or 16."],
+["AXI","AXI burst length and size","awlen arlen awsize arsize 4kb boundary","Beats = AxLEN + 1. Bytes per beat = 2 to the power AxSIZE. AXI4 INCR allows up to 256 beats; other types and AXI3 allow 16. A burst must not cross a 4 KB boundary."],
+["AXI","AXI responses","bresp rresp okay exokay slverr decerr","00 OKAY\n01 EXOKAY: exclusive access succeeded\n10 SLVERR: subordinate error\n11 DECERR: no subordinate at that address"],
+["AXI","AXI write strobes","wstrb byte lanes narrow unaligned","WSTRB has one bit per byte of WDATA and shows which bytes are valid. Used for narrow and unaligned writes."],
+["AXI","AXI IDs and out-of-order","awid arid bid rid ordering reorder interleaving","Transactions with the same ID in the same direction complete in order. Different IDs may complete out of order. AXI4 removed write data interleaving (WID)."],
+["AXI","AXI exclusive access","atomic axlock exclusive monitor","An exclusive read is followed by an exclusive write (AxLOCK). EXOKAY means success; OKAY on the write means it failed."],
+["AXI","AXI3 vs AXI4","difference locked qos region","AXI4 adds bursts up to 256 beats, QoS and region signals. It removes WID, write interleaving and locked transactions."],
+["AXI","AXI4-Lite","lite register simple","A subset for register access: every transaction is one beat, data width 32 or 64 bits, no bursts or exclusive access."],
+["AXI","AXI5","atomic new features","AXI5 adds optional features such as atomic transactions, wake-up signalling, trace and data protection."],
+["AXI-Stream","AXI-Stream overview","axi4 stream axis no address streaming video dsp","One-way streaming data with no address, using the VALID/READY handshake. Used for video, DSP and packet data."],
+["AXI-Stream","AXI-Stream signals","tvalid tready tdata tlast tkeep tstrb tid tdest tuser","TVALID, TREADY, TDATA, TLAST (end of packet), TKEEP (bytes to keep), TSTRB (data or position byte), TID, TDEST, TUSER"],
+["ACE","ACE overview","coherency cache extensions coherent","AXI Coherency Extensions: keeps caches of several managers coherent. It adds snoop address (AC), snoop response (CR) and snoop data (CD) channels, plus RACK and WACK."],
+["ACE","ACE signals","list pins snoop acvalid acaddr","Added to AXI:\nAddress: ARSNOOP, ARDOMAIN, ARBAR, AWSNOOP, AWDOMAIN, AWBAR\nSnoop address: ACVALID, ACREADY, ACADDR, ACSNOOP, ACPROT\nSnoop response: CRVALID, CRREADY, CRRESP\nSnoop data: CDVALID, CDREADY, CDDATA, CDLAST\nAcknowledge: RACK, WACK"],
+["ACE","ACE cache states","five state unique shared clean dirty invalid","UniqueClean, UniqueDirty, SharedClean, SharedDirty, Invalid."],
+["ACE","ACE-Lite","io coherent dma","For I/O-coherent managers such as DMA: they can access shared data but their own caches are not snooped."],
+["CHI","CHI overview","coherent hub interface packet","Coherent Hub Interface (AMBA 5): a packet-based, layered coherent protocol for scalable many-core systems. It has protocol, network and link layers with credit-based flow control."],
+["CHI","CHI channels and nodes","req rsp snp dat rn hn sn request home signals flit","Channels: REQ, RSP, SNP, DAT.\nNodes: RN (request), HN (home, manages coherency), SN (subordinate, such as memory)."],
+["Other","ASB","advanced system bus old","Advanced System Bus: an early pipelined bus, now obsolete and replaced by AHB."],
+["Other","ATB","advanced trace bus debug","AMBA Trace Bus: carries debug and trace data inside a chip."],
+["Other","Low Power Interface","lpi q-channel p-channel clock power gating","Q-Channel: simple handshake to enter and leave a low-power state.\nP-Channel: handles several power states."]
+];
+const STOP=new Set("a an the is are was what why how do does i in on of to and or for it this with between me explain tell about can you protocol give list all show information info detail details full complete everything other more about signal_none".split(" "));
+const words=s=>(s.toLowerCase().replace(/axi[- ]?stream|axi4[- ]stream/g,"axistream").match(/[a-z0-9]+/g)||[]).filter(w=>!STOP.has(w)).map(w=>w.length>3&&!w.endsWith("ss")?w.replace(/s$/,""):w);
+const docs=KB.map(e=>({t:new Set(words(e[1])),all:new Set(words(e[0]+" "+e[1]+" "+e[2]))}));
+function rank(q){
+  const qw=[...new Set(words(q))];
+  const named=["apb","ahb","axi","ace","chi","axistream"].filter(p=>qw.some(w=>w.replace(/\d$/,"")===p));
+  return docs.map((d,i)=>{
+    let s=0;
+    for(const w of qw){const n=docs.filter(x=>x.all.has(w)).length;if(n)s+=Math.log(1+KB.length/n)*(d.t.has(w)?1.5:d.all.has(w)?1:0)}
+    const p=KB[i][0].toLowerCase().replace("-","");
+    if(named.length===1&&p!=="amba")s*=p===named[0]?1.6:0;
+    return [s,i];
+  }).sort((a,b)=>b[0]-a[0]);
+}
+function find(q){
+  const qw=[...new Set(words(q))];
+  const names={amba:"AMBA",apb:"APB",ahb:"AHB",axi:"AXI",axistream:"AXI-Stream",ace:"ACE",chi:"CHI"};
+  const ps=qw.map(w=>names[w.replace(/\d$/,"")]);
+  if(qw.length&&ps.every(Boolean))return KB.map((e,i)=>i).filter(i=>ps.includes(KB[i][0]));
+  const [sc,i]=rank(q)[0];
+  return sc<2?[]:[i];
+}
+if(typeof document!=="undefined"){
+  const $=id=>document.getElementById(id),el=(t,x,c)=>{const e=document.createElement(t);e.textContent=x;if(c)e.className=c;return e};
+  const card=(title,text)=>{const c=el("div",text,"card");if(title)c.prepend(el("strong",title+"\n"));return c};
+  $("f").onsubmit=e=>{e.preventDefault();const hits=find($("q").value);
+    $("ans").replaceChildren(...(hits.length?hits.map(i=>card(KB[i][1],KB[i][3])):[card("","I don't have a note on that yet. Try other words.")]))};
+}
+</script></body></html>
